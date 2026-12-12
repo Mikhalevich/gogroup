@@ -58,7 +58,7 @@ func (g *group[T]) Go(fn GoFn[T]) {
 	})
 }
 
-func (g *group[T]) Wait(fn func(T, error)) {
+func (g *group[T]) Wait(fn func(T, error) bool) {
 	go func() {
 		g.wg.Wait()
 		close(g.errPairChan)
@@ -67,6 +67,8 @@ func (g *group[T]) Wait(fn func(T, error)) {
 	defer g.ctxCancelFn()
 
 	for pair := range g.errPairChan {
-		fn(pair.Value, pair.Err)
+		if !fn(pair.Value, pair.Err) {
+			break
+		}
 	}
 }

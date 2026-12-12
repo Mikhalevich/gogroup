@@ -16,7 +16,8 @@ func main() {
 		})
 	}
 
-	group.Wait(func(val int, err error) {
+	group.Wait(func(val int, err error) bool {
 		fmt.Println(val, err)
+		return true
 	})
 }
