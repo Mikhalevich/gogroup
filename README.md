@@ -1,14 +1,15 @@
 # gogroup
 
-A lightweight Go library for managing concurrent goroutines with structured error handling and context propagation. It provides a generic `group[T]` type that allows spawning multiple goroutines (`Go`) and collecting their results (`Wait`) with optional early termination.
+A lightweight Go library for managing concurrent goroutines with structured error handling and context propagation. It provides a generic `group[T]` type that allows spawning multiple goroutines (`Go`) and collecting their results via a callback passed to `New`, with optional early termination and an optional concurrency limit. Call `Wait` to block until all goroutines have finished and the callback has processed the last delivered result.
 
 ## Features
 
 - **Generic type support** — works with any result type `T`
 - **Context propagation** — each goroutine receives a derived context that is cancelled when the group is cancelled
 - **Structured error handling** — results are returned as `ErrPair[T]{Value, Err}` pairs
-- **Early termination** — `Wait` callback can return `false` to stop consuming further results
+- **Early termination** — the callback passed to `New` can return `false` to stop receiving further results
 - **Configurable parent context** — via `WithContext` option
+- **Optional concurrency limit** — via `WithLimit` option; `Go` blocks until a slot frees up
 - **Thread-safe** — safe for concurrent `Go` calls from multiple goroutines
 
 ## Installation
@@ -32,7 +33,14 @@ import (
 )
 
 func main() {
-    g := gogroup.New[int]()
+    g := gogroup.New(func(val int, err error) bool {
+        if err != nil {
+            fmt.Printf("error: %v\n", err)
+            return true
+        }
+        fmt.Printf("result: %d\n", val)
+        return true // keep receiving results; return false to stop early
+    })
 
     for i := 0; i < 10; i++ {
         i := i
@@ -41,34 +49,33 @@ func main() {
         })
     }
 
-    g.Wait(func(val int, err error) bool {
-        if err != nil {
-            fmt.Printf("error: %v\n", err)
-            return true
-        }
-        fmt.Printf("result: %d\n", val)
-        return true
-    })
+    g.Wait()
 }
 ```
 
 ## API
 
-### `New[T any](opts ...Option) *group[T]`
+### `New[T any](callback CallbackFn[T], opts ...Option) *group[T]`
 
-Creates a new group. Accepts optional `Option` functions.
+Creates a new group and starts a collector goroutine that invokes `callback` with each result, in completion order, until `callback` returns `false`. Accepts optional `Option` functions to customize the group (see [Options](#options)).
+
+```go
+type CallbackFn[T any] func(val T, err error) bool
+```
+
+The callback runs in the collector goroutine started by `New`, not in the goroutine that calls `Wait`. It must return `true` to keep receiving results. Returning `false` stops delivery, cancels the group context, and discards any results that arrive afterwards.
 
 ### `func (g *group[T]) Go(fn GoFn[T])`
 
-Spawns a new goroutine running `fn`. The function receives a context derived from the group's parent context. If the context is already cancelled, `fn` is not invoked.
+Spawns a new goroutine running `fn`. The function receives a context derived from the group's parent context. If the context is already cancelled, `fn` is not invoked and no result is reported for it. `Go` is safe to call concurrently from multiple goroutines, provided all calls complete before `Wait` is called.
 
 ```go
 type GoFn[T any] func(ctx context.Context) (T, error)
 ```
 
-### `func (g *group[T]) Wait(fn func(T, error) bool)`
+### `func (g *group[T]) Wait()`
 
-Blocks until all spawned goroutines complete. For each result, calls `fn(value, err)`. If `fn` returns `false`, stops consuming further results (but all goroutines still run to completion). Cancels the group context after all goroutines finish.
+Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result — it never returns before the final callback invocation completes, so any state written by the callback is safe to read afterwards. If the callback returned `false`, the group context has been cancelled and remaining results are discarded, but `Wait` still returns only once any remaining goroutines have finished. `Wait` must be called exactly once, after all `Go` calls have completed.
 
 ### `ErrPair[T any]`
 
@@ -85,9 +92,12 @@ type ErrPair[T any] struct {
 type Option func(o *options)
 
 func WithContext(ctx context.Context) Option
+func WithLimit(limit int) Option
 ```
 
-Sets a parent context for the group. The group derives its own context from this parent, so cancelling the parent cancels all running goroutines.
+**`WithContext`** sets a parent context for the group. The group derives its own context from this parent, so cancelling the parent cancels all running goroutines and prevents tasks that have not started yet from running.
+
+**`WithLimit`** caps how many tasks may run concurrently. Once the limit is reached, `Go` blocks until a running task finishes and frees a slot (the slot is released only after its result has been delivered to the callback). A non-positive limit means unlimited concurrency. Because `Go` blocks, do not submit more tasks than the limit from the same goroutine that will call `Wait` unless running tasks can finish independently — submit from a separate goroutine instead.
 
 ## Examples
 

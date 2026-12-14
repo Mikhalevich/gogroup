@@ -18,8 +18,8 @@ type options struct {
 // Option customizes a group at creation time.
 //
 // Options are passed to New and applied in order to the group's
-// configuration before its context is created. See WithContext for
-// the available option.
+// configuration before its context is created. See WithContext and
+// WithLimit for the available options.
 type Option func(o *options)
 
 // WithContext returns an Option that sets the parent context of a
@@ -38,6 +38,18 @@ func WithContext(ctx context.Context) Option {
 	}
 }
 
+// WithLimit returns an Option that caps how many tasks may run
+// concurrently.
+//
+// Once limit tasks are running, Go blocks until a running task
+// finishes and frees a slot; a slot is released only after the task's
+// result has been delivered to the callback passed to New. Because Go
+// blocks, limit must not be exceeded by submissions from the same
+// goroutine that calls Wait unless the running tasks can finish
+// independently; submit from a separate goroutine instead.
+//
+// A non-positive limit means unlimited concurrency (the default). If
+// WithLimit is passed to New more than once, the last value wins.
 func WithLimit(limit int) Option {
 	return func(o *options) {
 		o.limit = limit
