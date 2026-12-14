@@ -12,6 +12,8 @@ type options struct {
 	// derived. It defaults to context.Background().
 	parentCtx context.Context //nolint:containedctx
 
+	// limit caps how many tasks may run concurrently. A non-positive
+	// value means unlimited concurrency (the default).
 	limit int
 }
 
@@ -43,10 +45,12 @@ func WithContext(ctx context.Context) Option {
 //
 // Once limit tasks are running, Go blocks until a running task
 // finishes and frees a slot; a slot is released only after the task's
-// result has been delivered to the callback passed to New. Because Go
-// blocks, limit must not be exceeded by submissions from the same
-// goroutine that calls Wait unless the running tasks can finish
-// independently; submit from a separate goroutine instead.
+// result has been handed to the collector for the callback passed to
+// New. Because Go blocks, limit must not be exceeded by submissions
+// from the same goroutine that calls Wait unless the running tasks
+// can finish independently; submit from a separate goroutine instead.
+// Blocking stops if the group context is canceled, in which case the
+// task is dropped without being invoked or reported.
 //
 // A non-positive limit means unlimited concurrency (the default). If
 // WithLimit is passed to New more than once, the last value wins.

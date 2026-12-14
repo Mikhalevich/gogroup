@@ -10,8 +10,8 @@ LINTER_VERSION := v2.16.0
 
 .DEFAULT_GOAL := help
 
-.PHONY: help all build test lint clean \
-run-example-group run-example-withcontext \
+.PHONY: help all build test clean install-linter lint fmt \
+run-example-group run-example-withcontext run-example-withlimit \
 
 help:
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z_-]+:.*##/ {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,3 +47,6 @@ run-example-group:
 
 run-example-withcontext:
 	$(GO) run ./examples/withcontext
+
+run-example-withlimit:
+	$(GO) run ./examples/withlimit

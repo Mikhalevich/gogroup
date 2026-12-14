@@ -10,7 +10,7 @@ This file provides guidance for AI agents working with the `gogroup` repository.
 
 - **Generic type support** - Works with any result type `T`
 - **Context propagation** - Each goroutine receives a derived context that is cancelled when the group is cancelled
-- **Structured error handling** - Results are returned as `ErrPair[T]{Value, Err}` pairs
+- **Structured error handling** - Each result is delivered to the callback as a `(value, error)` pair
 - **Early termination** - The callback passed to `New` can return `false` to stop receiving further results
 - **Configurable parent context** - Via `WithContext` option
 - **Optional concurrency limit** - Via `WithLimit` option; `Go` blocks until a slot frees up
@@ -43,16 +43,18 @@ type group[T any] struct {
     ctxCancelFn  context.CancelFunc
     limitChan    chan struct{} // non-nil only when WithLimit is set
     collectDone  chan struct{} // closed when collectResults returns
+    collectOnce  sync.Once     // ensures the collector starts at most once
+    callback     CallbackFn[T] // stored so the collector can start lazily
 }
 ```
 
 ### Public API
 
 #### `New[T any](callback CallbackFn[T], opts ...Option) *group[T]`
-Creates a new group and starts a collector goroutine (`collectResults`) that invokes `callback` with each result, in completion order, until `callback` returns `false`. Accepts optional `Option` functions.
+Creates a new group. A collector goroutine (`collectResults`) is started lazily on the first `Go` or `Wait` call (via `startCollector`/`sync.Once`, so merely constructing a group spawns nothing) and invokes `callback` with each result, in completion order, until `callback` returns `false`. Accepts optional `Option` functions.
 
 #### `func (g *group[T]) Go(fn GoFn[T])`
-Spawns a new goroutine running `fn`. The function receives a context derived from the group's parent context. If the context is already cancelled, the function is not invoked and no result is reported for it. With `WithLimit`, `Go` blocks until a concurrency slot frees up (see below). `Go` is safe to call concurrently from multiple goroutines, provided all calls complete before `Wait` is called.
+Spawns a new goroutine running `fn`. The function receives a context derived from the group's parent context. If the context is already cancelled, the function is not invoked and no result is reported for it. With `WithLimit`, `Go` blocks until a concurrency slot frees up (see below); if the context is cancelled while blocked, the task is dropped without being invoked. `Go` is safe to call concurrently from multiple goroutines, provided all calls complete before `Wait` is called.
 
 #### `func (g *group[T]) Wait()`
 Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result: it waits for `wg`, closes `errPairChan`, then blocks on `collectDone`, which `collectResults` closes on return (after invoking `ctxCancelFn`). It therefore never returns before the final callback invocation completes, so state written by the callback is safe to read afterwards. If the callback returned `false`, no further results are delivered and the group context is cancelled, but `Wait` still returns only once remaining goroutines have finished. Must be called exactly once, after all `Go` calls have completed.
@@ -68,13 +70,14 @@ func WithLimit(limit int) Option
 
 `WithContext` sets a parent context for the group. The group derives its own context from this parent.
 
-`WithLimit` caps how many tasks may run concurrently: `Go` sends on `limitChan` (via `add`) before spawning and the task goroutine receives from it (via `done`) when it exits — i.e. a slot is held until the result has been delivered. A non-positive limit means unlimited. **Caveat:** because the send in `add` blocks when the limit is reached, submitting more tasks than the limit from the same goroutine that will call `Wait` can deadlock if the running tasks cannot finish independently; submit from a separate goroutine in that case.
+`WithLimit` caps how many tasks may run concurrently: `Go` sends on `limitChan` (via `add`) before spawning and the task goroutine receives from it (via `done`) when it exits — i.e. a slot is held until the result has been handed to the collector. `add` selects on the group context: if it is cancelled while `Go` is blocked waiting for a slot, `add` returns `false` and the task is dropped without being invoked or reported. A non-positive limit means unlimited. **Caveat:** because the send in `add` blocks when the limit is reached, submitting more tasks than the limit from the same goroutine that will call `Wait` can deadlock if the running tasks cannot finish independently; submit from a separate goroutine in that case.
 
 ## Usage Examples
 
 See the `examples/` directory for runnable examples:
 - `examples/group/` - Basic usage
 - `examples/withcontext/` - Using parent context with timeout
+- `examples/withlimit/` - Concurrency limit (submits from a separate goroutine)
 
 ### Basic Usage
 
@@ -88,8 +91,7 @@ g := gogroup.New(func(val int, err error) bool {
     return true // continue processing; return false to stop early
 })
 
-for i := 0; i < 10; i++ {
-    i := i
+for i := range 10 {
     g.Go(func(ctx context.Context) (int, error) {
         // Do work...
         return i, nil
@@ -108,8 +110,7 @@ g := gogroup.New(func(val int, err error) bool {
     return val != 2 // return false to stop consuming
 })
 
-for i := 0; i < 5; i++ {
-    i := i
+for i := range 5 {
     g.Go(func(ctx context.Context) (int, error) {
         return i, nil
     })
@@ -131,8 +132,7 @@ g := gogroup.New(
 // Go blocks when the limit is reached, so submitting more tasks than
 // the limit from the goroutine that calls Wait can deadlock.
 go func() {
-    for i := 0; i < 10; i++ {
-        i := i
+    for i := range 10 {
         g.Go(func(ctx context.Context) (int, error) {
             return i, nil
         })
@@ -174,8 +174,7 @@ g.Wait()
 g := gogroup.New(func(val int, err error) bool { return true })
 var wg sync.WaitGroup
 
-for i := 0; i < 20; i++ {
-    i := i
+for i := range 20 {
     wg.Add(1)
     go func() {
         defer wg.Done()
@@ -203,6 +202,7 @@ The test suite covers:
 - Already-cancelled context handling
 - Context cancellation propagation to running goroutines
 - Concurrent `Go` calls
+- Concurrency limit enforcement via `WithLimit` (`TestWithLimitCapsConcurrency`), non-positive limit = unlimited (`TestWithLimitNonPositiveUnlimited`), and limit + cancelled context not hanging (`TestWithLimitAlreadyCancelledDoesNotHang`, `TestWithLimitBlockedSubmitUnblocksOnCancel`)
 
 ## Development Guidelines
 
