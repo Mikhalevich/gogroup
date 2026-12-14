@@ -1,8 +1,9 @@
 // Package gogroup provides a lightweight way to run goroutines
 // concurrently and collect their results with structured error handling.
 //
-// Create a group with New, submit work with the group's Go method, and
-// then call its Wait method to receive each (value, error) result pair.
+// Create a group with New, passing it a callback that receives each
+// (value, error) result pair, submit work with the group's Go method,
+// and then call its Wait method to block until all work is done.
 // The context passed to every task is derived from the group's parent
 // context, so canceling the parent cancels all running tasks.
 package gogroup
@@ -20,8 +21,9 @@ import (
 // returns. Implementations should stop working and return promptly
 // when ctx is done, for example by selecting on ctx.Done().
 //
-// The returned value and error are reported to the Wait callback,
-// unless the context is canceled before the result can be delivered.
+// The returned value and error are reported to the callback passed
+// to New, unless the context is canceled before the result can be
+// delivered.
 type GoFn[T any] func(ctx context.Context) (T, error)
 
 // ErrPair bundles the value and error returned by a single GoFn so
@@ -35,6 +37,10 @@ type ErrPair[T any] struct {
 	Err error
 }
 
+// CallbackFn receives the result of each completed task. It reports
+// whether more results should be delivered: returning true keeps
+// receiving them, while returning false stops delivery, cancels the
+// group context, and discards any results that arrive afterwards.
 type CallbackFn[T any] func(val T, err error) bool
 
 // group manages a set of goroutines started with Go and collects
@@ -59,23 +65,32 @@ type group[T any] struct {
 	ctxCancelFn context.CancelFunc
 
 	limitChan chan struct{}
+
+	// collectDone is closed when collectResults returns: after the
+	// callback has been invoked for the last delivered result (or has
+	// requested early termination) and the group context is canceled.
+	// Wait blocks on it so that it does not return before the callback
+	// has processed the final result.
+	collectDone chan struct{}
 }
 
-// New creates a new group for tasks producing results of type T.
+// New creates a new group for tasks producing results of type T. The
+// callback is invoked with each task's result, in the collector
+// goroutine started by New, until it returns false.
 //
 // By default the group's context is derived from
 // context.Background(). Pass a [WithContext] option to derive it from
 // a different parent context instead.
 //
-// Typical usage is to submit tasks with Go and then collect their
-// results by calling Wait exactly once:
+// Typical usage is to pass a callback to New, submit tasks with Go,
+// and then call Wait exactly once:
 //
-//	g := New[int]()
-//	g.Go(func(ctx context.Context) (int, error) { return 42, nil })
-//	g.Wait(func(val int, err error) bool {
+//	g := New(func(val int, err error) bool {
 //		fmt.Println(val, err)
 //		return true
 //	})
+//	g.Go(func(ctx context.Context) (int, error) { return 42, nil })
+//	g.Wait()
 //
 // New derives a cancellable context from the parent context. That
 // context is canceled when the parent is canceled or when Wait
@@ -98,6 +113,7 @@ func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
 		ctx:         ctx,
 		ctxCancelFn: cancel,
 		limitChan:   makeLimitChan(groupOpts.limit),
+		collectDone: make(chan struct{}),
 	}
 
 	go grp.collectResults(callback)
@@ -106,6 +122,7 @@ func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
 }
 
 func (g *group[T]) collectResults(callback func(val T, err error) bool) {
+	defer close(g.collectDone)
 	defer g.ctxCancelFn()
 
 	for pair := range g.errPairChan {
@@ -124,7 +141,7 @@ func makeLimitChan(limit int) chan struct{} {
 }
 
 // Go starts a new goroutine running task and reports its result to
-// the Wait callback.
+// the callback passed to New.
 //
 // If the group context is already canceled when the goroutine
 // starts, task is not invoked and no result is reported for it.
@@ -132,7 +149,7 @@ func makeLimitChan(limit int) chan struct{} {
 //
 // Go is safe to call concurrently from multiple goroutines, provided
 // all calls complete before Wait is called. Results are reported to
-// Wait in completion order, not in the order Go was called.
+// the callback in completion order, not in the order Go was called.
 func (g *group[T]) Go(task GoFn[T]) {
 	g.add()
 
@@ -169,21 +186,20 @@ func (g *group[T]) done() {
 	}
 }
 
-// Wait blocks until all goroutines started with Go have finished,
-// invoking callback once for each reported result, in the goroutine
-// that called Wait.
+// Wait blocks until all goroutines started with Go have finished and
+// the callback passed to New has processed the last delivered result.
+// It does not return before the final callback invocation completes,
+// so any state written by the callback is safe to read afterwards.
 //
-// callback must return true to keep receiving results. If callback
-// returns false, Wait stops consuming results and returns without
-// waiting for any remaining goroutines to finish.
-//
-// When Wait returns, the group's context is canceled via a deferred
-// call. Consequently, on early termination any tasks still running
-// observe a canceled context, and their results may be discarded
-// instead of being delivered.
+// If the callback returns false, no further results are delivered and
+// the group context is canceled, but Wait still returns only once any
+// remaining goroutines have finished. Consequently, on early
+// termination any tasks still running observe a canceled context,
+// and their results are discarded instead of being delivered.
 //
 // Wait must be called exactly once, after all Go calls have completed.
 func (g *group[T]) Wait() {
 	g.wg.Wait()
 	close(g.errPairChan)
+	<-g.collectDone
 }
