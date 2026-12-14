@@ -35,6 +35,8 @@ type ErrPair[T any] struct {
 	Err error
 }
 
+type CallbackFn[T any] func(val T, err error) bool
+
 // group manages a set of goroutines started with Go and collects
 // their results in Wait.
 //
@@ -78,7 +80,7 @@ type group[T any] struct {
 // New derives a cancellable context from the parent context. That
 // context is canceled when the parent is canceled or when Wait
 // returns.
-func New[T any](opts ...Option) *group[T] {
+func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
 	groupOpts := options{
 		parentCtx: context.Background(),
 	}
@@ -90,12 +92,26 @@ func New[T any](opts ...Option) *group[T] {
 	//nolint:gosec // cancel is invoked via g.ctxCancelFn() in Wait
 	ctx, cancel := context.WithCancel(groupOpts.parentCtx)
 
-	return &group[T]{
+	grp := group[T]{
 		wg:          sync.WaitGroup{},
 		errPairChan: make(chan ErrPair[T]),
 		ctx:         ctx,
 		ctxCancelFn: cancel,
 		limitChan:   makeLimitChan(groupOpts.limit),
+	}
+
+	go grp.collectResults(callback)
+
+	return &grp
+}
+
+func (g *group[T]) collectResults(callback func(val T, err error) bool) {
+	defer g.ctxCancelFn()
+
+	for pair := range g.errPairChan {
+		if !callback(pair.Value, pair.Err) {
+			break
+		}
 	}
 }
 
@@ -167,17 +183,7 @@ func (g *group[T]) done() {
 // instead of being delivered.
 //
 // Wait must be called exactly once, after all Go calls have completed.
-func (g *group[T]) Wait(callback func(T, error) bool) {
-	go func() {
-		g.wg.Wait()
-		close(g.errPairChan)
-	}()
-
-	defer g.ctxCancelFn()
-
-	for pair := range g.errPairChan {
-		if !callback(pair.Value, pair.Err) {
-			break
-		}
-	}
+func (g *group[T]) Wait() {
+	g.wg.Wait()
+	close(g.errPairChan)
 }

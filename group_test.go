@@ -15,7 +15,15 @@ func TestGoWaitSuccess(t *testing.T) {
 	t.Parallel()
 
 	const n = 10
-	g := gogroup.New[int]()
+	got := make(map[int]bool, n)
+	count := 0
+	g := gogroup.New(func(val int, err error) bool {
+		assert.NoError(t, err)
+		got[val] = true
+		count++
+
+		return true
+	})
 
 	for i := range n {
 		g.Go(func(context.Context) (int, error) {
@@ -23,15 +31,7 @@ func TestGoWaitSuccess(t *testing.T) {
 		})
 	}
 
-	got := make(map[int]bool, n)
-	count := 0
-	g.Wait(func(val int, err error) bool {
-		assert.NoError(t, err)
-		got[val] = true
-		count++
-
-		return true
-	})
+	g.Wait()
 
 	assert.Equal(t, n, count, "all results should be delivered")
 	assert.Len(t, got, n, "all values should be unique")
