@@ -2,27 +2,34 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"time"
 
 	"github.com/Mikhalevich/gogroup"
 )
 
+const (
+	timeout            = 300 * time.Millisecond
+	baseSleepIncrement = 100 * time.Millisecond
+)
+
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*300)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	group := gogroup.New[int](gogroup.WithContext(ctx))
 
 	for i := range 10 {
 		group.Go(func(ctx context.Context) (int, error) {
-			time.Sleep(time.Millisecond * time.Duration(i) * 100)
+			time.Sleep(time.Duration(i) * baseSleepIncrement)
+
 			return i, nil
 		})
 	}
 
 	group.Wait(func(val int, err error) bool {
-		fmt.Println(val, err)
+		log.Println(val, err)
+
 		return true
 	})
 }

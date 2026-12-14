@@ -58,7 +58,6 @@ linters:
       - vendor
       - third_party$
       - builtin$
-      - examples$
 formatters:
   enable:
     - gofmt
@@ -69,4 +68,3 @@ formatters:
       - vendor
       - third_party$
       - builtin$
-      - examples$

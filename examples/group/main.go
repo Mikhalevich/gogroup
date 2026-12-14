@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"log"
 
 	"github.com/Mikhalevich/gogroup"
 )
@@ -17,7 +17,8 @@ func main() {
 	}
 
 	group.Wait(func(val int, err error) bool {
-		fmt.Println(val, err)
+		log.Println(val, err)
+
 		return true
 	})
 }

@@ -15,7 +15,7 @@ type ErrPair[T any] struct {
 type group[T any] struct {
 	wg          sync.WaitGroup
 	errPairChan chan ErrPair[T]
-	ctx         context.Context
+	ctx         context.Context //nolint:containedctx
 	ctxCancelFn context.CancelFunc
 }
 
@@ -28,16 +28,18 @@ func New[T any](opts ...Option) *group[T] {
 		opt(&groupOpts)
 	}
 
+	//nolint:gosec // cancel is invoked via g.ctxCancelFn() in Wait
 	ctx, cancel := context.WithCancel(groupOpts.parentCtx)
 
 	return &group[T]{
+		wg:          sync.WaitGroup{},
 		errPairChan: make(chan ErrPair[T]),
 		ctx:         ctx,
 		ctxCancelFn: cancel,
 	}
 }
 
-func (g *group[T]) Go(fn GoFn[T]) {
+func (g *group[T]) Go(task GoFn[T]) {
 	g.wg.Go(func() {
 		select {
 		case <-g.ctx.Done():
@@ -45,7 +47,7 @@ func (g *group[T]) Go(fn GoFn[T]) {
 		default:
 		}
 
-		val, err := fn(g.ctx)
+		val, err := task(g.ctx)
 
 		select {
 		case g.errPairChan <- ErrPair[T]{
@@ -54,11 +56,10 @@ func (g *group[T]) Go(fn GoFn[T]) {
 		}:
 		case <-g.ctx.Done():
 		}
-
 	})
 }
 
-func (g *group[T]) Wait(fn func(T, error) bool) {
+func (g *group[T]) Wait(callback func(T, error) bool) {
 	go func() {
 		g.wg.Wait()
 		close(g.errPairChan)
@@ -67,7 +68,7 @@ func (g *group[T]) Wait(fn func(T, error) bool) {
 	defer g.ctxCancelFn()
 
 	for pair := range g.errPairChan {
-		if !fn(pair.Value, pair.Err) {
+		if !callback(pair.Value, pair.Err) {
 			break
 		}
 	}
