@@ -8,7 +8,13 @@ import (
 )
 
 func main() {
-	group := gogroup.New[int]()
+	group := gogroup.New(
+		func(val int, err error) bool {
+			log.Println(val, err)
+
+			return true
+		},
+	)
 
 	for i := range 10 {
 		group.Go(func(ctx context.Context) (int, error) {
@@ -16,9 +22,5 @@ func main() {
 		})
 	}
 
-	group.Wait(func(val int, err error) bool {
-		log.Println(val, err)
-
-		return true
-	})
+	group.Wait()
 }
