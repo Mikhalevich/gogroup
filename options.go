@@ -11,6 +11,8 @@ type options struct {
 	// parentCtx is the context from which the group's context is
 	// derived. It defaults to context.Background().
 	parentCtx context.Context //nolint:containedctx
+
+	limit int
 }
 
 // Option customizes a group at creation time.
@@ -33,5 +35,11 @@ type Option func(o *options)
 func WithContext(ctx context.Context) Option {
 	return func(o *options) {
 		o.parentCtx = ctx
+	}
+}
+
+func WithLimit(limit int) Option {
+	return func(o *options) {
+		o.limit = limit
 	}
 }

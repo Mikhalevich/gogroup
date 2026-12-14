@@ -55,6 +55,8 @@ type group[T any] struct {
 
 	// ctxCancelFn cancels ctx. It is called when Wait returns.
 	ctxCancelFn context.CancelFunc
+
+	limitChan chan struct{}
 }
 
 // New creates a new group for tasks producing results of type T.
@@ -93,7 +95,16 @@ func New[T any](opts ...Option) *group[T] {
 		errPairChan: make(chan ErrPair[T]),
 		ctx:         ctx,
 		ctxCancelFn: cancel,
+		limitChan:   makeLimitChan(groupOpts.limit),
 	}
+}
+
+func makeLimitChan(limit int) chan struct{} {
+	if limit > 0 {
+		return make(chan struct{}, limit)
+	}
+
+	return nil
 }
 
 // Go starts a new goroutine running task and reports its result to
@@ -107,7 +118,11 @@ func New[T any](opts ...Option) *group[T] {
 // all calls complete before Wait is called. Results are reported to
 // Wait in completion order, not in the order Go was called.
 func (g *group[T]) Go(task GoFn[T]) {
+	g.add()
+
 	g.wg.Go(func() {
+		defer g.done()
+
 		select {
 		case <-g.ctx.Done():
 			return
@@ -124,6 +139,18 @@ func (g *group[T]) Go(task GoFn[T]) {
 		case <-g.ctx.Done():
 		}
 	})
+}
+
+func (g *group[T]) add() {
+	if g.limitChan != nil {
+		g.limitChan <- struct{}{}
+	}
+}
+
+func (g *group[T]) done() {
+	if g.limitChan != nil {
+		<-g.limitChan
+	}
 }
 
 // Wait blocks until all goroutines started with Go have finished,
