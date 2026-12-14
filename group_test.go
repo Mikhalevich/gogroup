@@ -12,11 +12,12 @@ import (
 )
 
 func TestGoWaitSuccess(t *testing.T) {
+	t.Parallel()
+
 	const n = 10
 	g := gogroup.New[int]()
 
-	for i := 0; i < n; i++ {
-		i := i
+	for i := range n {
 		g.Go(func(context.Context) (int, error) {
 			return i, nil
 		})
@@ -28,17 +29,20 @@ func TestGoWaitSuccess(t *testing.T) {
 		assert.NoError(t, err)
 		got[val] = true
 		count++
+
 		return true
 	})
 
 	assert.Equal(t, n, count, "all results should be delivered")
 	assert.Len(t, got, n, "all values should be unique")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		assert.True(t, got[i], "value %d should have been delivered", i)
 	}
 }
 
 func TestGoWaitError(t *testing.T) {
+	t.Parallel()
+
 	wantErr := assert.AnError
 	g := gogroup.New[int]()
 
@@ -46,8 +50,9 @@ func TestGoWaitError(t *testing.T) {
 	g.Go(func(context.Context) (int, error) { return 42, nil })
 
 	var errs []error
-	g.Wait(func(val int, err error) bool {
+	g.Wait(func(_ int, err error) bool {
 		errs = append(errs, err)
+
 		return true
 	})
 
@@ -57,7 +62,7 @@ func TestGoWaitError(t *testing.T) {
 		if err == nil {
 			hasNil = true
 		} else {
-			assert.ErrorIs(t, err, wantErr)
+			require.ErrorIs(t, err, wantErr)
 			hasErr = true
 		}
 	}
@@ -66,10 +71,11 @@ func TestGoWaitError(t *testing.T) {
 }
 
 func TestWaitStopsOnFalse(t *testing.T) {
+	t.Parallel()
+
 	g := gogroup.New[int]()
 
-	for i := 0; i < 5; i++ {
-		i := i
+	for i := range 5 {
 		g.Go(func(context.Context) (int, error) { return i, nil })
 	}
 
@@ -77,6 +83,7 @@ func TestWaitStopsOnFalse(t *testing.T) {
 	g.Wait(func(val int, err error) bool {
 		count++
 		assert.NoError(t, err)
+
 		return val != 2 // stop consuming once value 2 is observed
 	})
 
@@ -85,6 +92,8 @@ func TestWaitStopsOnFalse(t *testing.T) {
 }
 
 func TestGoWithAlreadyCancelledContext(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -93,15 +102,18 @@ func TestGoWithAlreadyCancelledContext(t *testing.T) {
 	called := false
 	g.Go(func(context.Context) (int, error) {
 		called = true
+
 		return 0, nil
 	})
 
-	// context is already cancelled, so fn should never be invoked
+	// context is already canceled, so fn should never be invoked
 	g.Wait(func(int, error) bool { return true })
-	assert.False(t, called, "fn should not run when context is already cancelled")
+	assert.False(t, called, "fn should not run when context is already canceled")
 }
 
 func TestFnReceivesCancelledContext(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	g := gogroup.New[int](gogroup.WithContext(ctx))
 
@@ -111,6 +123,7 @@ func TestFnReceivesCancelledContext(t *testing.T) {
 		close(started)
 		<-c.Done()
 		close(finished)
+
 		return 0, c.Err()
 	})
 
@@ -125,13 +138,14 @@ func TestFnReceivesCancelledContext(t *testing.T) {
 }
 
 func TestConcurrentGoCalls(t *testing.T) {
+	t.Parallel()
+
 	g := gogroup.New[int]()
 
 	var wg sync.WaitGroup
 	const n = 20
 	wg.Add(n)
-	for i := 0; i < n; i++ {
-		i := i
+	for i := range n {
 		go func() {
 			defer wg.Done()
 			g.Go(func(context.Context) (int, error) { return i, nil })
@@ -145,6 +159,7 @@ func TestConcurrentGoCalls(t *testing.T) {
 		assert.NoError(t, err)
 		got[val] = true
 		count++
+
 		return true
 	})
 

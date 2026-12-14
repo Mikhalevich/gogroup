@@ -5,7 +5,7 @@ import (
 )
 
 type options struct {
-	parentCtx context.Context
+	parentCtx context.Context //nolint:containedctx
 }
 
 type Option func(o *options)
