@@ -24,6 +24,9 @@ build:
 test:
 	$(GO) test $(GOFLAGS) -v -cover -race ./...
 
+bench:
+	$(GO) test $(GOFLAGS) -bench=. -benchmem ./...
+
 clean:
 	$(GO) clean
 	rm -f coverage.out
