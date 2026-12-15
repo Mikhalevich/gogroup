@@ -10,7 +10,7 @@ LINTER_VERSION := v2.16.0
 
 .DEFAULT_GOAL := help
 
-.PHONY: help all build test clean install-linter lint fmt \
+.PHONY: help all build test bench clean install-linter lint fmt \
 run-example-group run-example-withcontext run-example-withlimit
 
 help: ## Show this help message
@@ -24,6 +24,9 @@ build: ## Build all packages
 
 test: ## Run tests with race detector and coverage
 	$(GO) test $(GOFLAGS) -v -cover -race ./...
+
+bench: ## Run benchmarks
+	$(GO) test $(GOFLAGS) -bench=. -benchmem ./...
 
 clean: ## Remove build cache, coverage file and tools directory
 	$(GO) clean

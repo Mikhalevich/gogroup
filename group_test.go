@@ -420,3 +420,21 @@ func TestWithLimitBlockedSubmitUnblocksOnCancel(t *testing.T) {
 	assert.LessOrEqual(t, count, 1, "at most the first task's result should be delivered")
 	assert.Len(t, ran, 1, "the blocked task should never have run")
 }
+
+func BenchmarkGroup(b *testing.B) {
+	for b.Loop() {
+		group := gogroup.New(
+			func(val int, err error) bool {
+				return true
+			},
+		)
+
+		for i := range 10 {
+			group.Go(func(ctx context.Context) (int, error) {
+				return i, nil
+			})
+		}
+
+		group.Wait()
+	}
+}
