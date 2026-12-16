@@ -76,10 +76,10 @@ type GoFn[T any] func(ctx context.Context) (T, error)
 
 Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result — it never returns before the final callback invocation completes, so any state written by the callback is safe to read afterwards. If the callback returned `false`, the group context has been cancelled and remaining results are discarded, but `Wait` still returns only once any remaining goroutines have finished. `Wait` must be called exactly once, after all `Go` calls have completed.
 
-### `ErrPair[T any]`
+### `Result[T any]`
 
 ```go
-type ErrPair[T any] struct {
+type Result[T any] struct {
     Value T
     Err   error
 }

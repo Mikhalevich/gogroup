@@ -24,8 +24,8 @@ This file provides guidance for AI agents working with the `gogroup` repository.
 // GoFn is the function signature for goroutines managed by the group
 type GoFn[T any] func(ctx context.Context) (T, error)
 
-// ErrPair holds the result value and error from a goroutine
-type ErrPair[T any] struct {
+// Result holds the result value and error from a goroutine
+type Result[T any] struct {
     Value T
     Err   error
 }
@@ -38,7 +38,7 @@ type CallbackFn[T any] func(val T, err error) bool
 // group is the main type managing concurrent goroutines
 type group[T any] struct {
     wg           sync.WaitGroup
-    errPairChan  chan ErrPair[T]
+    errPairChan  chan Result[T]
     ctx          context.Context
     ctxCancelFn  context.CancelFunc
     limitChan    chan struct{} // non-nil only when WithLimit is set
