@@ -27,10 +27,10 @@ import (
 // delivered.
 type GoFn[T any] func(ctx context.Context) (T, error)
 
-// ErrPair bundles the value and error returned by a single GoFn so
+// Result bundles the value and error returned by a single GoFn so
 // that they travel together from the task goroutine to the callback
 // passed to New.
-type ErrPair[T any] struct {
+type Result[T any] struct {
 	// Value is the value returned by the task.
 	Value T
 
@@ -55,9 +55,9 @@ type group[T any] struct {
 	// wg tracks the goroutines started by Go.
 	wg sync.WaitGroup
 
-	// errPairChan carries results from Go goroutines to the collector.
+	// resultChan carries results from Go goroutines to the collector.
 	// It is closed by Wait once wg reaches zero.
-	errPairChan chan ErrPair[T]
+	resultChan chan Result[T]
 
 	// ctx is the context passed to every task. It is derived from
 	// the group's parent context.
@@ -129,7 +129,7 @@ func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
 
 	return &group[T]{
 		wg:          sync.WaitGroup{},
-		errPairChan: make(chan ErrPair[T]),
+		resultChan:  make(chan Result[T]),
 		ctx:         ctx,
 		ctxCancelFn: cancel,
 		limitChan:   makeLimitChan(groupOpts.limit),
@@ -147,7 +147,7 @@ func (g *group[T]) startCollector() {
 			defer close(g.collectDone)
 			defer g.ctxCancelFn()
 
-			for pair := range g.errPairChan {
+			for pair := range g.resultChan {
 				if !g.callback(pair.Value, pair.Err) {
 					break
 				}
@@ -198,7 +198,7 @@ func (g *group[T]) Go(task GoFn[T]) {
 		val, err := task(g.ctx)
 
 		select {
-		case g.errPairChan <- ErrPair[T]{
+		case g.resultChan <- Result[T]{
 			Value: val,
 			Err:   err,
 		}:
@@ -247,6 +247,6 @@ func (g *group[T]) Wait() {
 	g.startCollector()
 
 	g.wg.Wait()
-	close(g.errPairChan)
+	close(g.resultChan)
 	<-g.collectDone
 }
