@@ -11,7 +11,8 @@ LINTER_VERSION := v2.16.0
 .DEFAULT_GOAL := help
 
 .PHONY: help all build test bench clean install-linter lint fmt \
-run-example-group run-example-withcontext run-example-withlimit
+run-example-group run-example-withcontext run-example-withlimit \
+run-example-firsterror run-example-firsterrornocallback
 
 help: ## Show this help message
 	@echo "Available targets:"
@@ -54,3 +55,9 @@ run-example-withcontext: ## Run the examples/withcontext example
 
 run-example-withlimit: ## Run the examples/withlimit example
 	$(GO) run ./examples/withlimit
+
+run-example-firsterror: ## Run the examples/firsterror example
+	$(GO) run ./examples/firsterror
+
+run-example-firsterrornocallback: ## Run the examples/firsterrornocallback example
+	$(GO) run ./examples/firsterrornocallback
