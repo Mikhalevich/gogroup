@@ -103,6 +103,8 @@ func WithLimit(limit int) Option
 - [`examples/group/main.go`](examples/group/main.go) — Basic usage
 - [`examples/withcontext/main.go`](examples/withcontext/main.go) — Parent context with timeout
 - [`examples/withlimit/main.go`](examples/withlimit/main.go) — Concurrency limit
+- [`examples/firsterror/main.go`](examples/firsterror/main.go) — First error returned by Wait
+- [`examples/firsterrornocallback/main.go`](examples/firsterrornocallback/main.go) — First error, no callback
 
 ## Testing
 
