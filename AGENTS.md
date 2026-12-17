@@ -14,6 +14,7 @@ This file provides guidance for AI agents working with the `gogroup` repository.
 - **Early termination** - The callback passed to `New` can return `false` to stop receiving further results
 - **Configurable parent context** - Via `WithContext` option
 - **Optional concurrency limit** - Via `WithLimit` option; `Go` blocks until a slot frees up
+- **FirstError/FirstErrorNoCallback** - Convenience wrappers for stopping at first error
 - **Thread-safe** - Safe for concurrent `Go` calls from multiple goroutines
 
 ## Architecture
@@ -38,13 +39,37 @@ type CallbackFn[T any] func(val T, err error) bool
 // group is the main type managing concurrent goroutines
 type group[T any] struct {
     wg           sync.WaitGroup
-    errPairChan  chan Result[T]
-    ctx          context.Context
-    ctxCancelFn  context.CancelFunc
-    limitChan    chan struct{} // non-nil only when WithLimit is set
-    collectDone  chan struct{} // closed when collectResults returns
-    collectOnce  sync.Once     // ensures the collector starts at most once
-    callback     CallbackFn[T] // stored so the collector can start lazily
+    // resultChan carries results from Go goroutines to the collector.
+    // It is closed by Wait once wg reaches zero.
+    resultChan chan Result[T]
+
+    // ctx is the context passed to every task. It is derived from
+    // the group's parent context.
+    ctx context.Context //nolint:containedctx
+
+    // ctxCancelFn cancels ctx. It is called when the collector
+    // returns, after the last delivered result (or early
+    // termination); see collectResults.
+    ctxCancelFn context.CancelFunc
+
+    // limitChan holds one token per running task when a concurrency
+    // limit is set. It is nil for unlimited concurrency.
+    limitChan chan struct{}
+
+    // collectDone is closed when collectResults returns: after the
+    // callback has been invoked for the last delivered result (or has
+    // requested early termination) and the group context is canceled.
+    // Wait blocks on it so that it does not return before the callback
+    // has processed the final result.
+    collectDone chan struct{}
+
+    // collectOnce ensures the collector goroutine is started at most
+    // once, on the first Go or Wait call (see startCollector).
+    collectOnce sync.Once
+
+    // callback is the result handler passed to New. It is stored so
+    // the collector goroutine can be started lazily.
+    callback CallbackFn[T]
 }
 ```
 
@@ -57,7 +82,7 @@ Creates a new group. A collector goroutine (`collectResults`) is started lazily 
 Spawns a new goroutine running `fn`. The function receives a context derived from the group's parent context. If the context is already cancelled, the function is not invoked and no result is reported for it. With `WithLimit`, `Go` blocks until a concurrency slot frees up (see below); if the context is cancelled while blocked, the task is dropped without being invoked. `Go` is safe to call concurrently from multiple goroutines, provided all calls complete before `Wait` is called.
 
 #### `func (g *group[T]) Wait()`
-Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result: it waits for `wg`, closes `errPairChan`, then blocks on `collectDone`, which `collectResults` closes on return (after invoking `ctxCancelFn`). It therefore never returns before the final callback invocation completes, so state written by the callback is safe to read afterwards. If the callback returned `false`, no further results are delivered and the group context is cancelled, but `Wait` still returns only once remaining goroutines have finished. Must be called exactly once, after all `Go` calls have completed.
+Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result: it waits for `wg`, closes `resultChan`, then blocks on `collectDone`, which `collectResults` closes on return (after invoking `ctxCancelFn`). It therefore never returns before the final callback invocation completes, so state written by the callback is safe to read afterwards. If the callback returned `false`, no further results are delivered and the group context is cancelled, but `Wait` still returns only once remaining goroutines have finished. Must be called exactly once, after all `Go` calls have completed.
 
 ### Options
 
@@ -78,6 +103,8 @@ See the `examples/` directory for runnable examples:
 - `examples/group/` - Basic usage
 - `examples/withcontext/` - Using parent context with timeout
 - `examples/withlimit/` - Concurrency limit (submits from a separate goroutine)
+- `examples/firsterror/` - First error returned by Wait
+- `examples/firsterrornocallback/` - First error, no callback
 
 ### Basic Usage
 
@@ -164,6 +191,43 @@ g.Go(func(ctx context.Context) (int, error) {
 })
 
 g.Wait()
+```
+
+#### FirstError — First error returned by Wait
+
+```go
+g := gogroup.FirstError(func(val int) {
+    // callback receives values only for successful results
+    fmt.Printf("Got: %d\n", val)
+})
+
+for i := range 5 {
+    g.Go(func(ctx context.Context) (int, error) {
+        return i, nil
+    })
+}
+
+// Wait returns the first error, or nil if all succeed
+if err := g.Wait(); err != nil {
+    fmt.Println("First error:", err)
+}
+```
+
+#### FirstErrorNoCallback — First error, no callback
+
+```go
+g := gogroup.FirstErrorNoCallback()
+
+for i := range 5 {
+    g.Go(func(ctx context.Context) error {
+        return nil // or return error
+    })
+}
+
+// Wait returns the first error, or nil if all succeed
+if err := g.Wait(); err != nil {
+    fmt.Println("First error:", err)
+}
 ```
 
 ### Concurrent Go Calls
