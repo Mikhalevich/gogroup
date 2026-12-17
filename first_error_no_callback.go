@@ -7,7 +7,12 @@ import (
 type GoErrorFn func(ctx context.Context) error
 
 type firstErrorNoCallback struct {
-	wg  *group[struct{}]
+	wg *group[struct{}]
+
+	// err holds the first error returned by any task. It is written
+	// by the collector goroutine inside the callback passed to New and
+	// is guaranteed to be visible only after Wait() returns, which
+	// happens after the collector has finished and closed collectDone.
 	err error
 }
 
