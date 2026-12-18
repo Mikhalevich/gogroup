@@ -4,6 +4,9 @@ import (
 	"context"
 )
 
+// GoErrorFn is a unit of work submitted to FirstErrorNoCallback. It
+// receives a context and returns an error; any value produced by the
+// task is discarded.
 type GoErrorFn func(ctx context.Context) error
 
 type firstErrorNoCallback struct {
@@ -16,6 +19,24 @@ type firstErrorNoCallback struct {
 	err error
 }
 
+// FirstErrorNoCallback creates a group that returns the first error
+// returned by any task via Wait.
+//
+// Tasks are submitted with Go. If a task returns an error, delivery
+// stops, the group context is canceled, and Wait returns that error. If
+// every task succeeds, Wait returns nil. No per-task callback is
+// provided, unlike FirstError.
+//
+// The returned *firstErrorNoCallback is single-use: call Go for all
+// tasks, then call Wait exactly once.
+//
+// Example:
+//
+// \tg := gogroup.FirstErrorNoCallback()
+// \tfor i := range 3 {
+// \t\tg.Go(func(ctx context.Context) error { return nil })
+// \t}
+// \terr := g.Wait() // err is nil
 func FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback {
 	firstErr := firstErrorNoCallback{}
 
@@ -34,6 +55,8 @@ func FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback {
 	return &firstErr
 }
 
+// Go submits task to the group. See [group.Go] for concurrency and
+// cancellation semantics.
 func (fe *firstErrorNoCallback) Go(task GoErrorFn) {
 	fe.wg.Go(func(ctx context.Context) (struct{}, error) {
 		err := task(ctx)
@@ -42,6 +65,10 @@ func (fe *firstErrorNoCallback) Go(task GoErrorFn) {
 	})
 }
 
+// Wait blocks until all submitted tasks have finished and returns the
+// first error returned by any of them, or nil if every task succeeded.
+//
+// Wait must be called exactly once, after all Go calls have completed.
 func (fe *firstErrorNoCallback) Wait() error {
 	fe.wg.Wait()
 
