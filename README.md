@@ -98,6 +98,76 @@ func WithLimit(limit int) Option
 
 **`WithLimit`** caps how many tasks may run concurrently. Once the limit is reached, `Go` blocks until a running task finishes and frees a slot (the slot is released only after its result has been handed to the collector). If the group context is cancelled while `Go` is blocked, submission stops and the task is dropped. A non-positive limit means unlimited concurrency. Because `Go` blocks, do not submit more tasks than the limit from the same goroutine that will call `Wait` unless running tasks can finish independently — submit from a separate goroutine instead.
 
+### `FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *firstError[T]`
+
+Creates a group that returns the first error from any task via `Wait`. For each task that completes successfully, `callback` is invoked with its value in completion order. If a task returns an error, delivery stops, the group context is cancelled, and `Wait` returns that error.
+
+```go
+type CallbackValueNoReturnFn[T any] func(val T)
+```
+
+The callback may be `nil` if successful values don't need to be processed.
+
+```go
+g := gogroup.FirstError(func(val int) {
+    fmt.Printf("Got: %d\n", val)
+})
+
+for i := range 5 {
+    g.Go(func(ctx context.Context) (int, error) {
+        return i, nil // or return an error
+    })
+}
+
+// Wait returns the first error, or nil if all succeed
+if err := g.Wait(); err != nil {
+    fmt.Println("First error:", err)
+}
+```
+
+### `FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback`
+
+Like `FirstError`, but without a per-task callback. Tasks produce only an error (values are discarded):
+
+```go
+type GoErrorFn func(ctx context.Context) error
+```
+
+```go
+g := gogroup.FirstErrorNoCallback()
+
+for i := range 5 {
+    g.Go(func(ctx context.Context) error {
+        return nil // or return an error
+    })
+}
+
+// Wait returns the first error, or nil if all succeed
+if err := g.Wait(); err != nil {
+    fmt.Println("First error:", err)
+}
+```
+
+## Concurrent Go Calls
+
+`Go` is safe to call concurrently from multiple goroutines:
+
+```go
+g := gogroup.New(func(val int, err error) bool { return true })
+var wg sync.WaitGroup
+
+for i := range 20 {
+    wg.Add(1)
+    go func() {
+        defer wg.Done()
+        g.Go(func(ctx context.Context) (int, error) { return i, nil })
+    }()
+}
+wg.Wait()
+
+g.Wait()
+```
+
 ## Examples
 
 - [`examples/group/main.go`](examples/group/main.go) — Basic usage
