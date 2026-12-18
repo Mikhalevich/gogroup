@@ -29,14 +29,6 @@ type firstErrorNoCallback struct {
 //
 // The returned *firstErrorNoCallback is single-use: call Go for all
 // tasks, then call Wait exactly once.
-//
-// Example:
-//
-// \tg := gogroup.FirstErrorNoCallback()
-// \tfor i := range 3 {
-// \t\tg.Go(func(ctx context.Context) error { return nil })
-// \t}
-// \terr := g.Wait() // err is nil
 func FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback {
 	firstErr := firstErrorNoCallback{}
 

@@ -26,15 +26,6 @@ type firstError[T any] struct {
 //
 // The returned *firstError[T] is single-use: call Go for all tasks, then
 // call Wait exactly once.
-//
-// Example:
-//
-// \tsum := 0
-// \tg := gogroup.FirstError(func(val int) { sum += val })
-// \tfor i := range 3 {
-// \t\tg.Go(func(ctx context.Context) (int, error) { return i, nil })
-// \t}
-// \terr := g.Wait() // err is nil; sum == 3
 func FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *firstError[T] {
 	firstErr := firstError[T]{}
 
