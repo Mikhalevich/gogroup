@@ -71,6 +71,36 @@ type group[T any] struct {
     // the collector goroutine can be started lazily.
     callback CallbackFn[T]
 }
+
+// CallbackValueNoReturnFn receives the value of a successfully
+// completed task submitted to a *firstError[T] group via Go.
+// Unlike the callback passed to New, it returns nothing: the value
+// delivered to the callback cannot stop delivery or affect what
+// Wait returns.
+type CallbackValueNoReturnFn[T any] func(val T)
+
+// GoErrorFn is a unit of work submitted to FirstErrorNoCallback. It
+// receives a context and returns an error; any value produced by the
+// task is discarded.
+type GoErrorFn func(ctx context.Context) error
+
+// firstError is the internal type behind FirstError[T].
+type firstError[T any] struct {
+    wg *group[T]
+    // err holds the first error returned by any task. It is written
+    // by the collector goroutine inside the callback passed to New
+    // and is guaranteed to be visible only after Wait() returns.
+    err error
+}
+
+// firstErrorNoCallback is the internal type behind FirstErrorNoCallback.
+type firstErrorNoCallback struct {
+    wg *group[struct{}]
+    // err holds the first error returned by any task. It is written
+    // by the collector goroutine inside the callback passed to New
+    // and is guaranteed to be visible only after Wait() returns.
+    err error
+}
 ```
 
 ### Public API
@@ -83,6 +113,12 @@ Spawns a new goroutine running `fn`. The function receives a context derived fro
 
 #### `func (g *group[T]) Wait()`
 Blocks until all spawned goroutines have finished **and** the callback has processed the last delivered result: it waits for `wg`, closes `resultChan`, then blocks on `collectDone`, which `collectResults` closes on return (after invoking `ctxCancelFn`). It therefore never returns before the final callback invocation completes, so state written by the callback is safe to read afterwards. If the callback returned `false`, no further results are delivered and the group context is cancelled, but `Wait` still returns only once remaining goroutines have finished. Must be called exactly once, after all `Go` calls have completed.
+
+#### `FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *firstError[T]`
+Creates a group that returns the first error returned by any of its tasks via `Wait`. For each task that completes successfully, `callback` is invoked with its value in completion order. If a task returns an error, delivery stops, the group context is cancelled, and `Wait` returns that error. If every task succeeds, `Wait` returns nil.
+
+#### `FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback`
+Like `FirstError`, but without a per-task callback. Tasks produce only an error (values are discarded). `Wait` returns the first error, or nil if all succeed.
 
 ### Options
 
@@ -319,6 +355,14 @@ g.Wait()
 
 - Go 1.27+ (as required by go.mod)
 - `github.com/stretchr/testify` (test dependency only)
+
+## Project Information
+
+- **Path**: `/home/michael/programms/go/gogroup`
+- **Module**: `github.com/Mikhalevich/gogroup`
+- **Go version**: 1.27+
+- **Dependencies**: `github.com/stretchr/testify v1.12.1`
+- **License**: MIT
 
 ## License
 
