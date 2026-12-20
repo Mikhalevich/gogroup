@@ -15,6 +15,10 @@ type options struct {
 	// limit caps how many tasks may run concurrently. A non-positive
 	// value means unlimited concurrency (the default).
 	limit int
+
+	// result channel capacity
+	// 0 by default (non buffered channel).
+	capacity int
 }
 
 // Option customizes a group at creation time.
@@ -57,5 +61,12 @@ func WithContext(ctx context.Context) Option {
 func WithLimit(limit int) Option {
 	return func(o *options) {
 		o.limit = limit
+	}
+}
+
+// WithCapacity set result channel capacity value.
+func WithCapacity(capacity int) Option {
+	return func(o *options) {
+		o.capacity = capacity
 	}
 }

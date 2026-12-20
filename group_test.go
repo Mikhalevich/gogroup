@@ -421,6 +421,70 @@ func TestWithLimitBlockedSubmitUnblocksOnCancel(t *testing.T) {
 	assert.Len(t, ran, 1, "the blocked task should never have run")
 }
 
+func TestGoWaitWithCapacity(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		Name     string
+		GoCount  int
+		Capacity int
+	}{
+		{
+			Name:     "equal",
+			GoCount:  10,
+			Capacity: 10,
+		},
+		{
+			Name:     "small capacity",
+			GoCount:  10,
+			Capacity: 5,
+		},
+		{
+			Name:     "large capacity",
+			GoCount:  10,
+			Capacity: 20,
+		},
+		{
+			Name:     "zero",
+			GoCount:  10,
+			Capacity: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				got   = make(map[int]bool, tt.GoCount)
+				count = 0
+			)
+
+			g := gogroup.New(func(val int, err error) bool {
+				assert.NoError(t, err)
+				got[val] = true
+				count++
+
+				return true
+			}, gogroup.WithCapacity(tt.Capacity))
+
+			for i := range tt.GoCount {
+				g.Go(func(context.Context) (int, error) {
+					return i, nil
+				})
+			}
+
+			g.Wait()
+
+			assert.Equal(t, tt.GoCount, count, "all results should be delivered")
+			assert.Len(t, got, tt.GoCount, "all values should be unique")
+			for i := range tt.GoCount {
+				require.True(t, got[i], "value %d should have been delivered", i)
+			}
+		})
+	}
+}
+
 func BenchmarkGroup(b *testing.B) {
 	for b.Loop() {
 		group := gogroup.New(
