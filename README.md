@@ -10,6 +10,7 @@ A lightweight Go library for managing concurrent goroutines with structured erro
 - **Early termination** — the callback passed to `New` can return `false` to stop receiving further results
 - **Configurable parent context** — via `WithContext` option
 - **Optional concurrency limit** — via `WithLimit` option; `Go` blocks until a slot frees up
+- **Result channel capacity** — via `WithCapacity` option; sets the buffer size of the result channel
 - **Thread-safe** — safe for concurrent `Go` calls from multiple goroutines
 
 ## Installation
@@ -92,11 +93,14 @@ type Option func(o *options)
 
 func WithContext(ctx context.Context) Option
 func WithLimit(limit int) Option
+func WithCapacity(capacity int) Option
 ```
 
 **`WithContext`** sets a parent context for the group. The group derives its own context from this parent, so cancelling the parent cancels all running goroutines and prevents tasks that have not started yet from running.
 
 **`WithLimit`** caps how many tasks may run concurrently. Once the limit is reached, `Go` blocks until a running task finishes and frees a slot (the slot is released only after its result has been handed to the collector). If the group context is cancelled while `Go` is blocked, submission stops and the task is dropped. A non-positive limit means unlimited concurrency. Because `Go` blocks, do not submit more tasks than the limit from the same goroutine that will call `Wait` unless running tasks can finish independently — submit from a separate goroutine instead.
+
+**`WithCapacity`** sets the buffer capacity of the result channel used to deliver results from task goroutines to the collector. A capacity of `0` (the default) creates an unbuffered channel: each task's result is sent only when the collector is ready to receive it. A positive capacity buffers up to that many results, allowing task goroutines to run ahead of a slow collector; a task goroutine blocks sending its result while the buffer is full, and the send unblocks when the collector receives a result or the group context is canceled. If `WithCapacity` is passed more than once, the last value wins.
 
 ### `FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *firstError[T]`
 
