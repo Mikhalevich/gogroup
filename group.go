@@ -129,7 +129,7 @@ func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
 
 	return &group[T]{
 		wg:          sync.WaitGroup{},
-		resultChan:  make(chan Result[T]),
+		resultChan:  make(chan Result[T], groupOpts.capacity),
 		ctx:         ctx,
 		ctxCancelFn: cancel,
 		limitChan:   makeLimitChan(groupOpts.limit),

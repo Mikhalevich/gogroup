@@ -14,6 +14,7 @@ This file provides guidance for AI agents working with the `gogroup` repository.
 - **Early termination** - The callback passed to `New` can return `false` to stop receiving further results
 - **Configurable parent context** - Via `WithContext` option
 - **Optional concurrency limit** - Via `WithLimit` option; `Go` blocks until a slot frees up
+- **Result channel capacity** - Via `WithCapacity` option; sets the buffer size of the result channel
 - **FirstError/FirstErrorNoCallback** - Convenience wrappers for stopping at first error
 - **Thread-safe** - Safe for concurrent `Go` calls from multiple goroutines
 
@@ -127,11 +128,14 @@ type Option func(o *options)
 
 func WithContext(ctx context.Context) Option
 func WithLimit(limit int) Option
+func WithCapacity(capacity int) Option
 ```
 
 `WithContext` sets a parent context for the group. The group derives its own context from this parent.
 
 `WithLimit` caps how many tasks may run concurrently: `Go` sends on `limitChan` (via `add`) before spawning and the task goroutine receives from it (via `done`) when it exits — i.e. a slot is held until the result has been handed to the collector. `add` selects on the group context: if it is cancelled while `Go` is blocked waiting for a slot, `add` returns `false` and the task is dropped without being invoked or reported. A non-positive limit means unlimited. **Caveat:** because the send in `add` blocks when the limit is reached, submitting more tasks than the limit from the same goroutine that will call `Wait` can deadlock if the running tasks cannot finish independently; submit from a separate goroutine in that case.
+
+`WithCapacity` sets the buffer capacity of the result channel used to deliver results from task goroutines to the collector. A capacity of `0` (the default) creates an unbuffered channel: each task's result is sent only when the collector is ready to receive it. A positive capacity buffers up to that many results, allowing task goroutines to run ahead of a slow collector; a task goroutine blocks sending its result while the buffer is full, and the send unblocks when the collector receives a result or the group context is canceled. If `WithCapacity` is passed more than once, the last value wins.
 
 ## Usage Examples
 
@@ -303,6 +307,7 @@ The test suite covers:
 - Context cancellation propagation to running goroutines
 - Concurrent `Go` calls
 - Concurrency limit enforcement via `WithLimit` (`TestWithLimitCapsConcurrency`), non-positive limit = unlimited (`TestWithLimitNonPositiveUnlimited`), and limit + cancelled context not hanging (`TestWithLimitAlreadyCancelledDoesNotHang`, `TestWithLimitBlockedSubmitUnblocksOnCancel`)
+- Result channel capacity via `WithCapacity` (`TestGoWaitWithCapacity`)
 
 ## Development Guidelines
 
