@@ -6,8 +6,8 @@ package gogroup
 // cannot stop delivery or affect what Wait returns.
 type CallbackValueNoReturnFn[T any] func(val T)
 
-type firstError[T any] struct {
-	wg *group[T]
+type FirstErrorGroup[T any] struct {
+	wg *Group[T]
 
 	// err holds the first error returned by any task. It is written
 	// by the collector goroutine inside the callback passed to New and
@@ -26,8 +26,8 @@ type firstError[T any] struct {
 //
 // The returned *firstError[T] is single-use: call Go for all tasks, then
 // call Wait exactly once.
-func FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *firstError[T] {
-	firstErr := firstError[T]{}
+func FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *FirstErrorGroup[T] {
+	firstErr := FirstErrorGroup[T]{}
 
 	callbackResult := func(val T, err error) bool {
 		if err != nil {
@@ -51,7 +51,7 @@ func FirstError[T any](callback CallbackValueNoReturnFn[T], opts ...Option) *fir
 // Go submits task to the group. Results are delivered to the callback
 // passed to FirstError in completion order. See [group.Go] for concurrency
 // and cancellation semantics.
-func (fe *firstError[T]) Go(task GoFn[T]) {
+func (fe *FirstErrorGroup[T]) Go(task GoFn[T]) {
 	fe.wg.Go(task)
 }
 
@@ -59,7 +59,7 @@ func (fe *firstError[T]) Go(task GoFn[T]) {
 // first error returned by any of them, or nil if every task succeeded.
 //
 // Wait must be called exactly once, after all Go calls have completed.
-func (fe *firstError[T]) Wait() error {
+func (fe *FirstErrorGroup[T]) Wait() error {
 	fe.wg.Wait()
 
 	return fe.err
