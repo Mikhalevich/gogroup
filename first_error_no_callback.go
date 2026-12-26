@@ -9,8 +9,12 @@ import (
 // task is discarded.
 type GoErrorFn func(ctx context.Context) error
 
-type firstErrorNoCallback struct {
-	wg *group[struct{}]
+// FirstErrorNoCallbackGroup is a group without a per-task callback whose
+// Wait reports the first error returned by any task. Create it with
+// FirstErrorNoCallback. It is single-use: call Go for all tasks, then
+// call Wait exactly once. The zero value is not usable.
+type FirstErrorNoCallbackGroup struct {
+	wg *Group[struct{}]
 
 	// err holds the first error returned by any task. It is written
 	// by the collector goroutine inside the callback passed to New and
@@ -27,10 +31,10 @@ type firstErrorNoCallback struct {
 // every task succeeds, Wait returns nil. No per-task callback is
 // provided, unlike FirstError.
 //
-// The returned *firstErrorNoCallback is single-use: call Go for all
+// The returned *FirstErrorNoCallbackGroup is single-use: call Go for all
 // tasks, then call Wait exactly once.
-func FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback {
-	firstErr := firstErrorNoCallback{}
+func FirstErrorNoCallback(opts ...Option) *FirstErrorNoCallbackGroup {
+	firstErr := FirstErrorNoCallbackGroup{}
 
 	callbackResult := func(val struct{}, err error) bool {
 		if err != nil {
@@ -47,9 +51,9 @@ func FirstErrorNoCallback(opts ...Option) *firstErrorNoCallback {
 	return &firstErr
 }
 
-// Go submits task to the group. See [group.Go] for concurrency and
+// Go submits task to the group. See [Group.Go] for concurrency and
 // cancellation semantics.
-func (fe *firstErrorNoCallback) Go(task GoErrorFn) {
+func (fe *FirstErrorNoCallbackGroup) Go(task GoErrorFn) {
 	fe.wg.Go(func(ctx context.Context) (struct{}, error) {
 		err := task(ctx)
 
@@ -61,7 +65,7 @@ func (fe *firstErrorNoCallback) Go(task GoErrorFn) {
 // first error returned by any of them, or nil if every task succeeded.
 //
 // Wait must be called exactly once, after all Go calls have completed.
-func (fe *firstErrorNoCallback) Wait() error {
+func (fe *FirstErrorNoCallbackGroup) Wait() error {
 	fe.wg.Wait()
 
 	return fe.err

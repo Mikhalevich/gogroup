@@ -45,13 +45,17 @@ type Result[T any] struct {
 // group context, and discards any results that arrive afterwards.
 type CallbackFn[T any] func(val T, err error) bool
 
-// group manages a set of goroutines started with Go and collects
+// Group manages a set of goroutines started with Go and collects
 // their results via the callback passed to New.
 //
-// A group is created by New and is single-use: all Go calls must
-// complete before Wait is called, and Wait must be called at most
-// once. The zero value is not usable.
-type group[T any] struct {
+// A group is single-use: all Go calls must complete before Wait is
+// called, and Wait must be called at most once.
+//
+// The zero value is ready to use: it behaves like the group returned
+// by New with a nil callback and no options, so tasks run but their
+// results are discarded. Use New to supply a callback or options such
+// as [WithContext], [WithLimit], and [WithCapacity].
+type Group[T any] struct {
 	// wg tracks the goroutines started by Go.
 	wg sync.WaitGroup
 
@@ -65,26 +69,32 @@ type group[T any] struct {
 
 	// ctxCancelFn cancels ctx. It is called when the collector
 	// returns, after the last delivered result (or early
-	// termination); see collectResults.
+	// termination); see startCollector.
 	ctxCancelFn context.CancelFunc
 
 	// limitChan holds one token per running task when a concurrency
 	// limit is set. It is nil for unlimited concurrency.
 	limitChan chan struct{}
 
-	// collectDone is closed when collectResults returns: after the
+	// collectDone is closed when startCollector returns: after the
 	// callback has been invoked for the last delivered result (or has
 	// requested early termination) and the group context is canceled.
 	// Wait blocks on it so that it does not return before the callback
 	// has processed the final result.
 	collectDone chan struct{}
 
-	// collectOnce ensures the collector goroutine is started at most
-	// once, on the first Go or Wait call (see startCollector).
-	collectOnce sync.Once
+	// initOnce ensures the group is initialized, and the collector
+	// goroutine started, at most once, on the first Go or Wait call
+	// (see initGroup).
+	initOnce sync.Once
+
+	// opts holds the options passed to New; they are applied lazily by
+	// initGroup.
+	opts []Option
 
 	// callback is the result handler passed to New. It is stored so
-	// the collector goroutine can be started lazily.
+	// the collector goroutine can be started lazily; if nil, initGroup
+	// replaces it with a no-op callback that accepts every result.
 	callback CallbackFn[T]
 }
 
@@ -92,6 +102,9 @@ type group[T any] struct {
 // callback is invoked with each task's result, in a collector
 // goroutine started on the first Go or Wait call, until it returns
 // false.
+//
+// A nil callback is allowed: results are then silently discarded, as
+// if a callback that always returned true had been supplied.
 //
 // By default the group's context is derived from
 // context.Background(). Pass a [WithContext] option to derive it from
@@ -115,45 +128,62 @@ type group[T any] struct {
 // all Go calls have completed. Not calling Wait leaks the derived
 // context (and, once a Go call has been made, the collector
 // goroutine).
-func New[T any](callback CallbackFn[T], opts ...Option) *group[T] {
-	groupOpts := options{
-		parentCtx: context.Background(),
-	}
-
-	for _, opt := range opts {
-		opt(&groupOpts)
-	}
-
-	//nolint:gosec // cancel is invoked via g.ctxCancelFn() in collectResults
-	ctx, cancel := context.WithCancel(groupOpts.parentCtx)
-
-	return &group[T]{
-		wg:          sync.WaitGroup{},
-		resultChan:  make(chan Result[T], groupOpts.capacity),
-		ctx:         ctx,
-		ctxCancelFn: cancel,
-		limitChan:   makeLimitChan(groupOpts.limit),
-		collectDone: make(chan struct{}),
-		callback:    callback,
+func New[T any](callback CallbackFn[T], opts ...Option) *Group[T] {
+	return &Group[T]{
+		opts:     opts,
+		callback: callback,
 	}
 }
 
-// startCollector starts the collector goroutine on first use. It is
-// called from Go and Wait so that merely constructing a group does
-// not spawn a goroutine.
-func (g *group[T]) startCollector() {
-	g.collectOnce.Do(func() {
-		go func() {
-			defer close(g.collectDone)
-			defer g.ctxCancelFn()
+// initGroup lazily initializes the group on first use: it applies the
+// options passed to New, creates the group context and result channel,
+// installs a no-op callback if g.callback is nil, and starts the
+// collector goroutine. It is called from Go and Wait so that merely
+// constructing a group does not spawn a goroutine.
+func (g *Group[T]) initGroup() {
+	g.initOnce.Do(func() {
+		groupOpts := options{
+			parentCtx: context.Background(),
+		}
 
-			for pair := range g.resultChan {
-				if !g.callback(pair.Value, pair.Err) {
-					break
-				}
+		for _, opt := range g.opts {
+			opt(&groupOpts)
+		}
+
+		//nolint:gosec // cancel is invoked via g.ctxCancelFn() in startCollector
+		ctx, cancel := context.WithCancel(groupOpts.parentCtx)
+
+		g.resultChan = make(chan Result[T], groupOpts.capacity)
+		g.ctx = ctx
+		g.ctxCancelFn = cancel
+		g.limitChan = makeLimitChan(groupOpts.limit)
+		g.collectDone = make(chan struct{})
+
+		// No callback was supplied: install a no-op that accepts and
+		// discards every result.
+		if g.callback == nil {
+			g.callback = func(val T, err error) bool {
+				return true
 			}
-		}()
+		}
+
+		go g.startCollector()
 	})
+}
+
+// startCollector is the body of the collector goroutine started by
+// initGroup. It delivers results from resultChan to the callback until
+// the callback returns false or resultChan is closed by Wait, then
+// cancels the group context and closes collectDone.
+func (g *Group[T]) startCollector() {
+	defer close(g.collectDone)
+	defer g.ctxCancelFn()
+
+	for pair := range g.resultChan {
+		if !g.callback(pair.Value, pair.Err) {
+			break
+		}
+	}
 }
 
 func makeLimitChan(limit int) chan struct{} {
@@ -179,8 +209,8 @@ func makeLimitChan(limit int) chan struct{} {
 // frees up. Blocking stops — and the task is dropped without being
 // invoked or reported — if the group context is canceled while Go is
 // waiting for a slot.
-func (g *group[T]) Go(task GoFn[T]) {
-	g.startCollector()
+func (g *Group[T]) Go(task GoFn[T]) {
+	g.initGroup()
 
 	if !g.add() {
 		return
@@ -212,7 +242,7 @@ func (g *group[T]) Go(task GoFn[T]) {
 // is canceled; in the latter case it returns false and the caller
 // must drop the task without spawning a goroutine. The matching done
 // call is made by the task goroutine when it exits.
-func (g *group[T]) add() bool {
+func (g *Group[T]) add() bool {
 	if g.limitChan == nil {
 		return true
 	}
@@ -225,7 +255,7 @@ func (g *group[T]) add() bool {
 	}
 }
 
-func (g *group[T]) done() {
+func (g *Group[T]) done() {
 	if g.limitChan != nil {
 		<-g.limitChan
 	}
@@ -243,8 +273,8 @@ func (g *group[T]) done() {
 // and their results are discarded instead of being delivered.
 //
 // Wait must be called exactly once, after all Go calls have completed.
-func (g *group[T]) Wait() {
-	g.startCollector()
+func (g *Group[T]) Wait() {
+	g.initGroup()
 
 	g.wg.Wait()
 	close(g.resultChan)
