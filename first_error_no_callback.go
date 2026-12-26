@@ -9,6 +9,10 @@ import (
 // task is discarded.
 type GoErrorFn func(ctx context.Context) error
 
+// FirstErrorNoCallbackGroup is a group without a per-task callback whose
+// Wait reports the first error returned by any task. Create it with
+// FirstErrorNoCallback. It is single-use: call Go for all tasks, then
+// call Wait exactly once. The zero value is not usable.
 type FirstErrorNoCallbackGroup struct {
 	wg *Group[struct{}]
 
@@ -27,7 +31,7 @@ type FirstErrorNoCallbackGroup struct {
 // every task succeeds, Wait returns nil. No per-task callback is
 // provided, unlike FirstError.
 //
-// The returned *firstErrorNoCallback is single-use: call Go for all
+// The returned *FirstErrorNoCallbackGroup is single-use: call Go for all
 // tasks, then call Wait exactly once.
 func FirstErrorNoCallback(opts ...Option) *FirstErrorNoCallbackGroup {
 	firstErr := FirstErrorNoCallbackGroup{}
@@ -47,7 +51,7 @@ func FirstErrorNoCallback(opts ...Option) *FirstErrorNoCallbackGroup {
 	return &firstErr
 }
 
-// Go submits task to the group. See [group.Go] for concurrency and
+// Go submits task to the group. See [Group.Go] for concurrency and
 // cancellation semantics.
 func (fe *FirstErrorNoCallbackGroup) Go(task GoErrorFn) {
 	fe.wg.Go(func(ctx context.Context) (struct{}, error) {

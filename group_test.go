@@ -485,6 +485,77 @@ func TestGoWaitWithCapacity(t *testing.T) {
 	}
 }
 
+// TestZeroValueGroupWorks verifies that the zero value of Group is
+// ready to use: tasks run to completion and Wait returns, with
+// results silently discarded (a nil callback accepts every result).
+func TestZeroValueGroupWorks(t *testing.T) {
+	t.Parallel()
+
+	const n = 5
+
+	var (
+		g   gogroup.Group[int]
+		ran atomic.Int64
+	)
+
+	for i := range n {
+		g.Go(func(context.Context) (int, error) {
+			ran.Add(1)
+
+			return i, nil
+		})
+	}
+
+	g.Wait()
+
+	assert.Equal(t, int64(n), ran.Load(), "all tasks should have run")
+}
+
+// TestZeroValueGroupWaitWithoutTasks verifies that Wait on a zero-value
+// group with no submitted tasks does not hang.
+func TestZeroValueGroupWaitWithoutTasks(t *testing.T) {
+	t.Parallel()
+
+	var g gogroup.Group[int]
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.Wait()
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait on a zero-value group without tasks did hang")
+	}
+}
+
+// TestNewNilCallbackDiscardsResults verifies that New accepts a nil
+// callback: every task runs, its result is silently discarded, and
+// Wait returns without panicking.
+func TestNewNilCallbackDiscardsResults(t *testing.T) {
+	t.Parallel()
+
+	const n = 5
+
+	var ran atomic.Int64
+
+	g := gogroup.New[int](nil)
+
+	for i := range n {
+		g.Go(func(context.Context) (int, error) {
+			ran.Add(1)
+
+			return i, nil
+		})
+	}
+
+	g.Wait()
+
+	assert.Equal(t, int64(n), ran.Load(), "all tasks should have run")
+}
+
 func BenchmarkGroup(b *testing.B) {
 	for b.Loop() {
 		group := gogroup.New(
